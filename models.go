@@ -80,3 +80,25 @@ type smsInboxResponse struct {
 	Operation string `json:"operation"`
 	Success   bool   `json:"success"`
 }
+
+// SentSMSMessage represents one SMS returned by the router Outbox.
+//
+// SendTime is kept as the firmware-provided string because its timezone
+// semantics have not yet been fully documented. Stack is an opaque firmware
+// identifier required for state-changing operations on the Outbox entry.
+type SentSMSMessage struct {
+	// Index is the router-provided sent-message index.
+	Index string `json:"index"`
+
+	// To is the destination telephone number.
+	To string `json:"to"`
+
+	// Content is the SMS message body.
+	Content string `json:"content"`
+
+	// SendTime is the raw timestamp returned by the firmware.
+	SendTime string `json:"sendTime"`
+
+	// Stack identifies the Outbox entry. Callers should treat it as opaque.
+	Stack string `json:"stack"`
+}

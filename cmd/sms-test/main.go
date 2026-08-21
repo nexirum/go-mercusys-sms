@@ -89,6 +89,33 @@ func main() {
 		}
 		fmt.Println("message deleted")
 
+	case "delete-outbox":
+		if stack == "" {
+			log.Fatal("-stack is required")
+		}
+		err := client.DeleteSentSMS(ctx, mercusyssms.SentSMSMessage{Stack: stack})
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println("sent message deleted")
+
+	case "outbox":
+		messages, err := client.ListSentSMS(ctx)
+		if err != nil {
+			panic(err)
+		}
+
+		for _, msg := range messages {
+			fmt.Printf(
+				"index=%s to=%s time=%s stack=%s\n%s\n\n",
+				msg.Index,
+				msg.To,
+				msg.SendTime,
+				msg.Stack,
+				msg.Content,
+			)
+		}
+
 	default:
 		log.Fatalf("unknown action %q", action)
 	}

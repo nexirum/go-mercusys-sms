@@ -164,34 +164,87 @@ func (c *Client) ensureLoginLocked(ctx context.Context) error {
 	return c.loginLocked(ctx)
 }
 
-func (c *Client) getGDPRParameters(ctx context.Context) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/cgi/getGDPRParm", http.NoBody)
+func (c *Client) requestGDPRParameters(ctx context.Context) ([]byte, int, error) {
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodPost,
+		c.baseURL+"/cgi/getGDPRParm",
+		http.NoBody,
+	)
 	if err != nil {
-		return err
+		return nil, 0, err
 	}
-	setParameterHeaders(req, c.baseURL)
+
+	req.Header.Set(
+		"User-Agent",
+		"Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:154.0) Gecko/20100101 Firefox/154.0",
+	)
+	req.Header.Set("Accept", "*/*")
+	req.Header.Set("Accept-Language", "pt-PT,pt;q=0.9,en-US;q=0.8,en;q=0.7")
+	req.Header.Set("Referer", c.baseURL+"/")
+	req.Header.Set("Origin", c.baseURL)
+	req.Header.Set("Sec-Fetch-Dest", "empty")
+	req.Header.Set("Sec-Fetch-Mode", "cors")
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	req.Header.Set("Pragma", "no-cache")
+	req.Header.Set("Cache-Control", "no-cache")
+
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return nil, 0, err
 	}
 	defer resp.Body.Close()
+
 	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, resp.StatusCode, err
+	}
+
+	return body, resp.StatusCode, nil
+}
+
+func (c *Client) getGDPRParameters(ctx context.Context) error {
+	body, status, err := c.requestGDPRParameters(ctx)
 	if err != nil {
 		return err
 	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, body)
+
+	if status == http.StatusNotAcceptable {
+		timer := time.NewTimer(300 * time.Millisecond)
+		defer timer.Stop()
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+		}
+
+		body, status, err = c.requestGDPRParameters(ctx)
+		if err != nil {
+			return err
+		}
+	}
+
+	if status != http.StatusOK {
+		return fmt.Errorf(
+			"HTTP %d: %s",
+			status,
+			string(body),
+		)
 	}
 
 	text := string(body)
+
 	nnString, err := extractJSValue(text, "nn")
 	if err != nil {
 		return err
 	}
+
 	eeString, err := extractJSValue(text, "ee")
 	if err != nil {
 		return err
 	}
+
 	seqString, err := extractJSValue(text, "seq")
 	if err != nil {
 		return err
@@ -201,14 +254,17 @@ func (c *Client) getGDPRParameters(ctx context.Context) error {
 	if _, ok := c.nn.SetString(nnString, 16); !ok {
 		return errors.New("invalid RSA modulus")
 	}
+
 	c.ee = new(big.Int)
 	if _, ok := c.ee.SetString(eeString, 16); !ok {
 		return errors.New("invalid RSA exponent")
 	}
+
 	c.seq, err = strconv.Atoi(seqString)
 	if err != nil {
 		return fmt.Errorf("invalid seq: %w", err)
 	}
+
 	return nil
 }
 

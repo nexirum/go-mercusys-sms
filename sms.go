@@ -79,6 +79,141 @@ func (c *Client) SendSMS(ctx context.Context, number, message string) (*SendSMSR
 	return result, nil
 }
 
+// ListSentSMS returns the SMS messages currently stored in the router Outbox.
+// The method reproduces the page-selection flow used by the MB520 web
+// interface before requesting sent-message entries.
+func (c *Client) ListSentSMS(ctx context.Context) ([]SentSMSMessage, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if err := c.ensureLoginLocked(ctx); err != nil {
+		return nil, err
+	}
+
+	// 1) Select Outbox page 0.
+	page0 := map[string]any{
+		"data": map[string]string{
+			"PageNumber": "0",
+			"stack":      stackValue,
+			"pstack":     stackValue,
+		},
+		"operation":    "so",
+		"oid":          "DEV2_LTE_SMS_SENDMSGBOX",
+		"isuseractive": true,
+	}
+
+	if _, err := c.encryptedRequest(ctx, page0, false); err != nil {
+		return nil, fmt.Errorf("mercusyssms: select outbox page 0: %w", err)
+	}
+
+	// 2) Query Outbox status.
+	boxStatus := map[string]any{
+		"data": map[string]string{
+			"stack":  stackValue,
+			"pstack": stackValue,
+		},
+		"operation": "go",
+		"oid":       "DEV2_LTE_SMS_SENDMSGBOX",
+	}
+
+	if _, err := c.encryptedRequest(ctx, boxStatus, false); err != nil {
+		return nil, fmt.Errorf("mercusyssms: query outbox status: %w", err)
+	}
+
+	// 3) Select Outbox page 1.
+	page1 := map[string]any{
+		"data": map[string]string{
+			"PageNumber": "1",
+			"stack":      stackValue,
+			"pstack":     stackValue,
+		},
+		"operation": "so",
+		"oid":       "DEV2_LTE_SMS_SENDMSGBOX",
+	}
+
+	if _, err := c.encryptedRequest(ctx, page1, false); err != nil {
+		return nil, fmt.Errorf("mercusyssms: select outbox page 1: %w", err)
+	}
+
+	// 4) Read sent-message entries.
+	entries := map[string]any{
+		"data": map[string]string{
+			"stack":  stackValue,
+			"pstack": stackValue,
+		},
+		"operation": "gl",
+		"oid":       "DEV2_LTE_SMS_SENDMSGENTRY",
+	}
+
+	plain, err := c.encryptedRequest(ctx, entries, false)
+	if err != nil {
+		return nil, fmt.Errorf("mercusyssms: list sent SMS entries: %w", err)
+	}
+
+	var response struct {
+		Data      []SentSMSMessage `json:"data"`
+		OID       string           `json:"oid"`
+		Operation string           `json:"operation"`
+		Success   bool             `json:"success"`
+	}
+
+	if err := json.Unmarshal(plain, &response); err != nil {
+		return nil, fmt.Errorf("mercusyssms: decode outbox response: %w", err)
+	}
+
+	if !response.Success {
+		return nil, errors.New("mercusyssms: router failed to list sent SMS messages")
+	}
+
+	return response.Data, nil
+}
+
+// DeleteSentSMS permanently removes message from the router Outbox.
+//
+// Callers should pass a SentSMSMessage returned by ListSentSMS because the
+// router identifies the Outbox entry through its opaque Stack value.
+func (c *Client) DeleteSentSMS(ctx context.Context, message SentSMSMessage) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if strings.TrimSpace(message.Stack) == "" {
+		return ErrMessageStackRequired
+	}
+
+	if err := c.ensureLoginLocked(ctx); err != nil {
+		return err
+	}
+
+	payload := map[string]any{
+		"data": map[string]string{
+			"stack":  message.Stack,
+			"pstack": stackValue,
+		},
+		"operation": "do",
+		"oid":       "DEV2_LTE_SMS_SENDMSGENTRY",
+	}
+
+	plain, err := c.encryptedRequest(ctx, payload, false)
+	if err != nil {
+		return fmt.Errorf("mercusyssms: delete sent SMS: %w", err)
+	}
+
+	var response commandResponse
+	if err := json.Unmarshal(plain, &response); err != nil {
+		return fmt.Errorf("mercusyssms: decode delete sent SMS response: %w", err)
+	}
+
+	if !response.Success || response.ErrorCode != 0 {
+		return fmt.Errorf(
+			"%w: error code %d",
+			ErrDeleteFailed,
+			response.ErrorCode,
+		)
+	}
+
+	return nil
+}
+
 // ListSMS returns the SMS messages currently stored in the router Inbox. It
 // does not mark messages as read. The method reproduces the page-selection flow
 // used by the MB520 web interface before requesting SMS entries.
