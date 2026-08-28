@@ -11,6 +11,15 @@ var (
 	// longer valid. It is reserved for session-expiry handling.
 	ErrSessionExpired = errors.New("mercusyssms: session expired")
 
+	// ErrSessionActive indicates that an MB115 router reports an existing
+	// web-management session. Set Config.ForceLogin only when ending that
+	// session is intended.
+	ErrSessionActive = errors.New("mercusyssms: router web-management session is active")
+
+	// ErrRouterBusy indicates that an MB115 router is processing another web
+	// request and should be retried later.
+	ErrRouterBusy = errors.New("mercusyssms: router is busy")
+
 	// ErrSendFailed indicates that the router did not report a successful SMS
 	// submission or send-status response.
 	ErrSendFailed = errors.New("mercusyssms: SMS send failed")

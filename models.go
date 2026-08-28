@@ -2,19 +2,21 @@ package mercusyssms
 
 // SendSMSResult contains the router-reported state after an SMS submission.
 //
-// SendResult is intentionally kept as a string because the MB520 firmware's
-// numeric state mapping has not yet been fully documented.
+// Both supported models return this same type. SendResult and SendTime are
+// empty when a firmware only acknowledges submission and does not expose a
+// per-message status record.
 type SendSMSResult struct {
-	// Success reports whether the router accepted the status query as successful.
+	// Success reports whether the router accepted the SMS submission.
 	Success bool
 
-	// ErrorCode is the router error code returned by the SMS submission command.
+	// ErrorCode is the router error code returned by the SMS submission command,
+	// when the firmware provides one.
 	ErrorCode int
 
-	// SendResult is the raw firmware send-state value.
+	// SendResult is the raw firmware send-state value, when supplied.
 	SendResult string
 
-	// Recipient is the destination number returned by the router status response.
+	// Recipient is the destination number accepted by the router.
 	Recipient string
 
 	// SendTime is the raw firmware send-time string, when supplied by the router.

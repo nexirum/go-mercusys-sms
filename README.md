@@ -9,6 +9,7 @@ Go client for sending, receiving, counting, marking, and deleting SMS messages t
 ## Verified hardware
 
 - **Mercusys MB520-5G V1 (5G AX3000)** — send, list Inbox, unread count, mark as read, and delete have been verified on real hardware.
+- **Mercusys MB115-4G V1**, firmware `1.9.0 0.9.1 v0001.0 Build 250928` — login, Inbox listing, sending, marking as read, deleting Inbox messages, and listing and deleting Outbox messages have been verified against real hardware. `UnreadCount` is derived from the verified Inbox listing.
 
 Other Mercusys/TP-Link models may use related protocols, but this project does not claim compatibility until a model has been tested.
 
@@ -20,11 +21,12 @@ Other Mercusys/TP-Link models may use related protocols, but this project does n
 - JSESSIONID and TokenID session handling.
 - AES-128-CBC / PKCS#7 payload encryption.
 - Router RSA signature generation.
-- Send SMS and query send status.
+- Send SMS, including the router-reported status when the firmware exposes it.
 - List Inbox messages without changing their read state.
 - Count unread messages.
 - Mark a message as read explicitly.
 - Delete Inbox messages.
+- List and delete Outbox messages.
 
 ## Install
 
@@ -47,6 +49,7 @@ import (
 func main() {
     client, err := mercusyssms.New(mercusyssms.Config{
         BaseURL:            "https://192.168.1.254",
+        Model:              mercusyssms.ModelMB5205G,
         Password:           "router-password",
         InsecureSkipVerify: true,
     })
@@ -67,7 +70,29 @@ func main() {
 }
 ```
 
-`SendSMS`, `ListSMS`, `UnreadCount`, `MarkSMSRead`, and `DeleteSMS` authenticate automatically on first use. `Login` is also available when explicit authentication is useful.
+`SendSMS`, `ListSMS`, `UnreadCount`, `MarkSMSRead`, `DeleteSMS`, `ListSentSMS`, and `DeleteSentSMS` have identical method signatures and result types for both router models. They authenticate automatically on first use. `Login` is also available when explicit authentication is useful.
+
+## Select the router model
+
+Set `Config.Model` explicitly for new clients. An empty value keeps the original
+`MB520-5G` default so existing applications do not change behavior.
+
+```go
+client, err := mercusyssms.New(mercusyssms.Config{
+    BaseURL:  "http://192.168.1.1",
+    Model:    mercusyssms.ModelMB1154G,
+    Password: "router-password",
+})
+```
+
+The MB115 default local username is `admin`; the MB520 default is `user`.
+Override `Config.Username` only when the router is configured differently.
+
+The MB115 web UI allows only one management session. By default, the client
+returns `ErrSessionActive` rather than ending another user's session. Set
+`ForceLogin: true` only when logging out the other session is intentional. It
+also skips the MB115 availability probe, because some firmware revisions return
+HTTP 500 from that probe while an existing session is being replaced.
 
 ## Read the Inbox
 
@@ -133,11 +158,11 @@ if len(messages) > 0 {
 }
 ```
 
-Delete has been verified on the Mercusys MB520-5G V1.
+Delete has been verified on real MB520-5G V1 and MB115-4G V1 hardware.
 
 ## Command-line test utility
 
-The repository includes `cmd/sms-test` with five actions: `list`, `unread-count`, `send`, `mark-read`, and `delete`.
+The repository includes `cmd/sms-test` with `list`, `unread-count`, `send`, `mark-read`, `delete`, `outbox`, and `delete-outbox` actions.
 
 PowerShell:
 
@@ -149,24 +174,34 @@ go run ./cmd/sms-test -action unread-count
 go run ./cmd/sms-test -action send -to "+351900000000" -message "Test from Go"
 go run ./cmd/sms-test -action mark-read -stack "1,0,0,0,0,0"
 go run ./cmd/sms-test -action delete -stack "1,0,0,0,0,0"
+go run ./cmd/sms-test -action outbox
+go run ./cmd/sms-test -action delete-outbox -stack "1,0,0,0,0,0"
 ```
+
+For an MB115-4G, pass the model and its HTTP management URL explicitly:
+
+```powershell
+go run ./cmd/sms-test -router "http://192.168.1.1" -model MB115-4G -action list
+```
+
+If another MB115 web-management session is active and you intentionally want
+to replace it, append `-force-login`. That logs the other session out.
 
 The command-line utility intentionally reads the password from `MERCUSYS_PASSWORD` so credentials are not committed to source control.
 
 ## Protocol notes
 
-The implementation is based on observed behavior of the MB520-5G V1 web UI:
+The implementation is based on observed behavior of the router web UIs:
 
-1. `POST /cgi/getGDPRParm` returns the RSA modulus, exponent, and sequence value.
-2. The verified firmware uses the local internal username `user`.
-3. Login and subsequent operations use AES-128-CBC with PKCS#7 padding.
-4. The AES session material, MD5 authentication hash, and request sequence are signed using the router-provided RSA public key.
-5. Encrypted operations are sent to `/cgi_gdpr?9`.
-6. After login, the client retains `JSESSIONID` and retrieves the web UI `TokenID`.
-7. Sending uses `DEV2_LTE_SMS_SENDNEWMSG` with operation `so`, followed by `go` for status.
-8. Inbox loading uses `DEV2_LTE_SMS_RECVMSGBOX`, then `DEV2_LTE_SMS_RECVMSGENTRY` with operation `gl`.
-9. Marking as read uses `DEV2_LTE_SMS_RECVMSGENTRY` with operation `so` and `unread=0`.
-10. Deleting uses `DEV2_LTE_SMS_RECVMSGENTRY` with operation `do`.
+1. MB520-5G gets its RSA parameters from `POST /cgi/getGDPRParm` as JavaScript, uses username `user`, and sends encrypted operations to `/cgi_gdpr?9`.
+2. MB115-4G gets the same parameters from `POST /cgi/getParm` as JSON, uses username `admin`, and sends encrypted operations to `/cgi_gdpr`.
+3. Both verified protocols use AES-128-CBC with PKCS#7 padding. The AES session material, MD5 authentication hash, and request sequence are signed using the router-provided 512-bit RSA public key.
+4. MB115 login encrypts `admin + "\n" + password` and submits it to `/cgi/login` as `data` and `sign` query parameters.
+5. After login, the client retains `JSESSIONID` and retrieves the web UI `TokenID`.
+6. The MB520 sends JSON operations (`so`, `go`, `gl`, and `do`). The MB115 encodes the equivalent `SET`, `GET`, `GL`, and `DELETE` action list in the encrypted request body.
+7. Inbox and Outbox use matching SMS objects on both models: the MB520 names them `DEV2_LTE_SMS_*`, while the MB115 names them `LTE_SMS_*`.
+8. The public Go methods and result types are model-independent. Where the MB115 does not provide an MB520-style post-send status object, `SendSMSResult.SendResult` and `SendTime` are left empty rather than invented.
+9. Deleting uses the model's inbox-entry object with the corresponding delete operation.
 
 These are implementation details, not a public API contract from Mercusys.
 

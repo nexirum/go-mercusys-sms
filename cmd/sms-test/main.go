@@ -12,14 +12,16 @@ import (
 )
 
 func main() {
-	var baseURL, action, to, message, stack string
-	var insecure bool
+	var baseURL, model, action, to, message, stack string
+	var insecure, forceLogin bool
 	flag.StringVar(&baseURL, "router", "https://192.168.1.254", "router base URL")
-	flag.StringVar(&action, "action", "list", "action: list, unread-count, send, mark-read, or delete")
+	flag.StringVar(&model, "model", string(mercusyssms.ModelMB5205G), "router model: MB520-5G or MB115-4G")
+	flag.StringVar(&action, "action", "list", "action: list, unread-count, send, mark-read, delete, outbox, or delete-outbox")
 	flag.StringVar(&to, "to", "", "destination phone number for send")
 	flag.StringVar(&message, "message", "Test from go-mercusys-sms", "SMS text for send")
-	flag.StringVar(&stack, "stack", "", "message stack value for mark-read or delete")
+	flag.StringVar(&stack, "stack", "", "message stack value for mark-read, delete, or delete-outbox")
 	flag.BoolVar(&insecure, "insecure", true, "allow the router self-signed TLS certificate")
+	flag.BoolVar(&forceLogin, "force-login", false, "allow MB115-4G to end another active web session")
 	flag.Parse()
 
 	password := os.Getenv("MERCUSYS_PASSWORD")
@@ -29,7 +31,9 @@ func main() {
 
 	client, err := mercusyssms.New(mercusyssms.Config{
 		BaseURL:            baseURL,
+		Model:              mercusyssms.Model(model),
 		Password:           password,
+		ForceLogin:         forceLogin,
 		InsecureSkipVerify: insecure,
 		Timeout:            15 * time.Second,
 	})
